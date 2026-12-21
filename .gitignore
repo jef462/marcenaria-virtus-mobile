@@ -1,0 +1,10 @@
+﻿__pycache__/
+*.pyc
+.streamlit/secrets.toml
+vendas/*.csv
+vendas/vendas/
+*.xlsx
+.streamlit/
+__pycache__/
+*.pyc
+vendas/Novo(a) Documento de Texto.txt
