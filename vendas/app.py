@@ -1142,15 +1142,15 @@ with aba_lucro:
     pa3.link_button("✉️ Abrir no E-mail", url=mailto_url, use_container_width=True)
 
 with aba_mes:
-    st.subheader(f"Fechamento Mensal & Dashboard ? `{CSV_FECHAMENTO.name}`")
-    st.caption("Importe os CSVs de or?amentos/fechamento do m?s para liberar os 4 pain?is.")
+    st.subheader(f"Fechamento Mensal & Anual ? `{CSV_FECHAMENTO.name}`")
+    st.caption("Importe os CSVs de or?amentos/fechamentos para liberar os pain?is mensais e o fechamento anual.")
 
     if "lote_csv_key" not in st.session_state:
         st.session_state.lote_csv_key = 0
 
     c_up, c_clr = st.columns([4, 1])
     arquivos_mes = c_up.file_uploader(
-        "Importar CSVs do m?s",
+        "Importar CSVs (mensais ou de v?rios meses do ano)",
         type=["csv"],
         accept_multiple_files=True,
         key=f"upload_fechamento_{st.session_state.lote_csv_key}",
@@ -1160,7 +1160,7 @@ with aba_mes:
         st.rerun()
 
     if not arquivos_mes:
-        st.info("Pain?is bloqueados: importe os CSVs do m?s acima para gerar o fechamento.")
+        st.info("Pain?is bloqueados: importe os CSVs acima para calcular or?amentos, margem mensal e fechamento anual.")
     else:
         raw_frames = []
         for arq in arquivos_mes:
@@ -1174,10 +1174,12 @@ with aba_mes:
 
         df_raw = pd.concat(raw_frames, ignore_index=True)
 
-        # Normaliza colunas de or?amento quando vierem do export da Aba 5
         if "preco_venda" in df_raw.columns:
             df_base = df_raw.copy()
-            df_base["mes_ref"] = pd.to_datetime(df_base.get("data", ""), errors="coerce").dt.strftime("%Y-%m").fillna(datetime.now().strftime("%Y-%m"))
+            dt_parsed = pd.to_datetime(df_base.get("data", ""), errors="coerce")
+            df_base["mes_ref"] = dt_parsed.dt.strftime("%Y-%m").fillna(datetime.now().strftime("%Y-%m"))
+            df_base["ano_ref"] = dt_parsed.dt.strftime("%Y").fillna(datetime.now().strftime("%Y"))
+
             for col_num in [
                 "preco_venda", "custo_materiais_ferragens", "custo_oficina_projeto",
                 "mao_de_obra", "frete", "custo_total", "imposto_brl",
@@ -1186,14 +1188,37 @@ with aba_mes:
                 df_base[col_num] = pd.to_numeric(df_base.get(col_num, 0.0), errors="coerce").fillna(0.0)
 
             if "com_nf" in df_base.columns:
-                df_base["nf_status"] = df_base["com_nf"].astype(str).str.lower().isin(["true", "1", "sim", "yes"]).map({True: "Com NF", False: "Sem NF"})
+                df_base["nf_status"] = (
+                    df_base["com_nf"].astype(str).str.lower().isin(["true", "1", "sim", "yes"])
+                    .map({True: "Com NF", False: "Sem NF"})
+                )
             else:
                 df_base["nf_status"] = df_base["imposto_brl"].apply(lambda v: "Com NF" if v > 0 else "Sem NF")
 
+            # Cruza conclu?dos com clientes salvos (se existir)
+            concluidos_nomes = set()
+            if CSV_CLIENTES.exists():
+                try:
+                    df_cli_ref = pd.read_csv(CSV_CLIENTES, encoding="utf-8-sig")
+                    if {"nome", "status"}.issubset(df_cli_ref.columns):
+                        mask_conc = df_cli_ref["status"].astype(str).isin(["Pedido Aceito", "Come?ando a Obra", "Obra Terminada", "Fechou"])
+                        concluidos_nomes = set(df_cli_ref.loc[mask_conc, "nome"].astype(str).str.strip().str.lower())
+                except Exception:
+                    concluidos_nomes = set()
+
+            if "status_orcamento" in df_base.columns:
+                df_base["concluido"] = df_base["status_orcamento"].astype(str).isin(["Pedido Aceito", "Come?ando a Obra", "Obra Terminada", "Fechou"])
+            elif "cliente" in df_base.columns and concluidos_nomes:
+                df_base["concluido"] = df_base["cliente"].astype(str).str.strip().str.lower().isin(concluidos_nomes)
+            else:
+                df_base["concluido"] = False
+
             meses_disp = sorted(df_base["mes_ref"].dropna().unique().tolist())
-            mes_sel = st.selectbox("Filtrar m?s de refer?ncia", ["Todos"] + meses_disp)
+            mes_sel = st.selectbox("M?s de refer?ncia (para pain?is 1 a 4)", ["Todos"] + meses_disp)
             df_f = df_base if mes_sel == "Todos" else df_base[df_base["mes_ref"] == mes_sel]
 
+            qtd_orcamentos = int(len(df_f))
+            qtd_concluidos = int(df_f["concluido"].sum())
             receita_total = float(df_f["preco_venda"].sum())
             mat_total = float(df_f["custo_materiais_ferragens"].sum())
             mo_total = float(df_f["mao_de_obra"].sum())
@@ -1203,21 +1228,24 @@ with aba_mes:
             imp_total = float(df_f["imposto_brl"].sum())
             lucro_total = float(df_f["lucro_estimado"].sum())
             margem_media = (lucro_total / receita_total * 100.0) if receita_total > 0 else 0.0
-            qtd_clientes_mes = int(df_f["cliente"].astype(str).str.strip().nunique()) if "cliente" in df_f.columns else len(df_f)
+            qtd_clientes_mes = int(df_f["cliente"].astype(str).str.strip().nunique()) if "cliente" in df_f.columns else qtd_orcamentos
 
-            sub1, sub2, sub3, sub4 = st.tabs([
+            sub1, sub2, sub3, sub4, sub5 = st.tabs([
                 "1. Resumo & Clientes",
                 "2. Custos (Mat / M.O. / Frete)",
                 "3. Fiscal (Com NF vs Sem NF)",
                 "4. Tabela & Exportar",
+                "5. Fechamento Anual",
             ])
 
             with sub1:
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("Receita do M?s", f"R$ {receita_total:,.2f}")
-                k2.metric("Lucro L?quido", f"R$ {lucro_total:,.2f}")
-                k3.metric("Margem Real", f"{margem_media:.1f}%")
-                k4.metric("Clientes no M?s", f"{qtd_clientes_mes}")
+                k1, k2, k3, k4, k5 = st.columns(5)
+                k1.metric("Or?amentos Feitos", f"{qtd_orcamentos}")
+                k2.metric("Conclu?dos", f"{qtd_concluidos}")
+                k3.metric("Receita do Per?odo", f"R$ {receita_total:,.2f}")
+                k4.metric("Lucro L?quido", f"R$ {lucro_total:,.2f}")
+                k5.metric("Margem Mensal", f"{margem_media:.1f}%")
+                st.caption(f"Clientes ?nicos no recorte: {qtd_clientes_mes}")
 
                 df_res = pd.DataFrame({
                     "Bloco": ["Receita", "Material+Ferragem", "M?o de Obra", "Frete", "Oficina", "Comiss?o", "Imposto", "Lucro L?quido"],
@@ -1240,7 +1268,7 @@ with aba_mes:
                     "Valor (R$)": [mat_total, mo_total, frete_total, oficina_total, com_total],
                 })
                 if HAS_PLOTLY:
-                    st.plotly_chart(px.pie(df_custos, names="Componente", values="Valor (R$)", title="Composi??o dos Custos do M?s"), use_container_width=True)
+                    st.plotly_chart(px.pie(df_custos, names="Componente", values="Valor (R$)", title="Composi??o dos Custos"), use_container_width=True)
                 else:
                     st.dataframe(df_custos, use_container_width=True, hide_index=True)
 
@@ -1280,6 +1308,64 @@ with aba_mes:
                 if col_save.button("?? Gravar em fechamento_mensal_mvm.csv", use_container_width=True):
                     df_f.to_csv(CSV_FECHAMENTO, index=False, encoding="utf-8-sig")
                     st.success(f"Salvo em `{CSV_FECHAMENTO.name}`.")
+
+            with sub5:
+                anos_disp = sorted(df_base["ano_ref"].dropna().unique().tolist())
+                ano_sel = st.selectbox("Ano para fechamento anual", anos_disp)
+                df_ano = df_base[df_base["ano_ref"] == ano_sel]
+
+                rec_ano = float(df_ano["preco_venda"].sum())
+                luc_ano = float(df_ano["lucro_estimado"].sum())
+                orc_ano = int(len(df_ano))
+                conc_ano = int(df_ano["concluido"].sum())
+                marg_ano = (luc_ano / rec_ano * 100.0) if rec_ano > 0 else 0.0
+
+                a1, a2, a3, a4, a5 = st.columns(5)
+                a1.metric("Or?amentos no Ano", f"{orc_ano}")
+                a2.metric("Conclu?dos no Ano", f"{conc_ano}")
+                a3.metric("Receita Anual", f"R$ {rec_ano:,.2f}")
+                a4.metric("Lucro Anual", f"R$ {luc_ano:,.2f}")
+                a5.metric("Margem Anual", f"{marg_ano:.1f}%")
+
+                df_mensal_ano = df_ano.groupby("mes_ref", as_index=False).agg(
+                    orcamentos=("preco_venda", "count"),
+                    concluidos=("concluido", "sum"),
+                    receita=("preco_venda", "sum"),
+                    material=("custo_materiais_ferragens", "sum"),
+                    mao_de_obra=("mao_de_obra", "sum"),
+                    frete=("frete", "sum"),
+                    imposto=("imposto_brl", "sum"),
+                    comissao=("comissao_vendedor_brl", "sum"),
+                    lucro=("lucro_estimado", "sum"),
+                )
+                df_mensal_ano["margem_pct"] = df_mensal_ano.apply(
+                    lambda r: (r["lucro"] / r["receita"] * 100.0) if r["receita"] > 0 else 0.0,
+                    axis=1,
+                )
+
+                if HAS_PLOTLY:
+                    st.plotly_chart(
+                        px.bar(df_mensal_ano, x="mes_ref", y=["receita", "lucro"], barmode="group", title=f"Evolu??o Mensal ? {ano_sel}"),
+                        use_container_width=True,
+                    )
+                st.dataframe(df_mensal_ano, use_container_width=True, hide_index=True)
+
+                ts_ano = datetime.now().strftime("%Y%m%d_%H%M")
+                ea1, ea2 = st.columns(2)
+                ea1.download_button(
+                    "?? Baixar Fechamento Anual (.csv)",
+                    data=df_mensal_ano.to_csv(index=False, encoding="utf-8-sig"),
+                    file_name=f"fechamento_anual_{ano_sel}_{ts_ano}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+                ea2.download_button(
+                    "?? Salvar Relat?rio Anual (.html)",
+                    data=montar_dashboard_html(rec_ano, rec_ano - luc_ano, luc_ano, marg_ano, df_mensal_ano),
+                    file_name=f"relatorio_anual_{ano_sel}_{ts_ano}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
         else:
-            st.warning("O CSV importado n?o tem colunas de or?amento (como `preco_venda`). Exporte um or?amento na Aba 5 para usar os 4 pain?is.")
+            st.warning("O CSV importado n?o tem colunas de or?amento (como `preco_venda`). Exporte um or?amento na Aba 5 para usar os pain?is.")
 
