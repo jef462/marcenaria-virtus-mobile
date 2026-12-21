@@ -1,5 +1,7 @@
 ﻿import base64
+import zipfile
 from datetime import datetime
+from io import BytesIO
 import html
 from pathlib import Path
 from urllib.parse import quote
@@ -305,6 +307,38 @@ def mapear_ambientes_interesse(interesse: str) -> list[str]:
     if "apartamento completo" in texto:
         return ["Cozinha", "Quarto", "Banheiro", "Home"]
     return encontrados or ["Cozinha"]
+
+
+def gerar_backup_zip() -> bytes:
+    buf = BytesIO()
+    arquivos = [
+        CSV_CLIENTES,
+        CSV_PRECOS,
+        CSV_CUSTOS_FIXOS,
+        CSV_ORCAMENTOS,
+        CSV_FECHAMENTO,
+        VENDAS_DIR / "prospeccao_condominios_construtoras.csv",
+    ]
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arq in arquivos:
+            if arq.exists():
+                zf.write(arq, arcname=arq.name)
+    return buf.getvalue()
+
+
+def restaurar_backup_zip(arquivo_zip) -> list[str]:
+    restaurados = []
+    with zipfile.ZipFile(BytesIO(arquivo_zip.getvalue()), "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            nome = Path(info.filename).name
+            if not nome.endswith(".csv"):
+                continue
+            destino = VENDAS_DIR / nome
+            destino.write_bytes(zf.read(info.filename))
+            restaurados.append(nome)
+    return restaurados
 
 
 def salvar_orcamento_csv(registro: dict) -> pd.DataFrame:
