@@ -925,17 +925,35 @@ with aba_gastos:
 
 with aba_lucro:
     st.subheader("Parte 1 — Cálculo Interno (Não mostrar ao cliente)")
+    # --- Puxar cliente salvo da Aba 1 direto para o or?amento e proposta ---
+    df_clientes_disp = carregar_clientes()
+    if not df_clientes_disp.empty:
+        opcoes_cli = {
+            f"{row.get('id_cliente', '')} ? {row.get('nome', '')} ({row.get('bairro', '')})": idx
+            for idx, row in df_clientes_disp.iterrows()
+        }
+        ci_sel, ci_btn = st.columns([3.5, 1.2])
+        chave_cli = ci_sel.selectbox("Puxar cliente salvo (Aba 1)", list(opcoes_cli.keys()), key="sel_cliente_orc_aba5")
+        if ci_btn.button("?? Puxar para or?amento", use_container_width=True, key="btn_puxar_cli_aba5"):
+            row_cli = df_clientes_disp.iloc[opcoes_cli[chave_cli]]
+            st.session_state["orc_cliente_nome"] = str(row_cli.get("nome", "Or?amento Cliente"))
+            email_val = row_cli.get("email", "")
+            st.session_state["orc_cliente_email"] = "" if pd.isna(email_val) else str(email_val)
+            zona_val = str(row_cli.get("zona_frete", ""))
+            if zona_val in ZONAS_FRETE:
+                st.session_state["orc_zona_frete"] = zona_val
+            st.session_state["orc_ambientes"] = mapear_ambientes_interesse(str(row_cli.get("interesse", "")))
+            st.rerun()
+
+    st.session_state.setdefault("orc_cliente_nome", "Or?amento Cliente")
+    st.session_state.setdefault("orc_cliente_email", "")
+    st.session_state.setdefault("orc_zona_frete", list(ZONAS_FRETE.keys())[0])
+    st.session_state.setdefault("orc_ambientes", ["Cozinha"])
     c_cli, c_email_cli = st.columns([2, 1.5])
-    cliente_orc = c_cli.text_input("Nome do Cliente / Projeto", value="Orçamento Cliente")
-    email_cli = c_email_cli.text_input("E-mail do Cliente (opcional)", value="")
-
-    ambientes_sel = st.multiselect(
-        "Ambientes / Interesses do Projeto",
-        AMBIENTES_OPCOES,
-        default=["Cozinha"],
-    )
-
-    zona_sel = st.selectbox("Zona de Frete / Logística (saindo de Rudge Ramos)", list(ZONAS_FRETE.keys()))
+    cliente_orc = c_cli.text_input("Nome do Cliente / Projeto", key="orc_cliente_nome")
+    email_cli = c_email_cli.text_input("E-mail do Cliente (opcional)", key="orc_cliente_email")
+    ambientes_sel = st.multiselect("Ambientes / Interesses do Projeto", AMBIENTES_OPCOES, key="orc_ambientes")
+    zona_sel = st.selectbox("Zona de Frete / Log?stica (saindo de Rudge Ramos)", list(ZONAS_FRETE.keys()), key="orc_zona_frete")
     info_zona = ZONAS_FRETE[zona_sel]
 
     custo_mat_auto = float(st.session_state.get("total_materiais_orc", 0.0))
