@@ -25,14 +25,15 @@ VENDAS_DIR.mkdir(exist_ok=True)
 
 CSV_CLIENTES = VENDAS_DIR / "clientes_marcenaria_virtus_mobile.csv"
 CSV_PRECOS = VENDAS_DIR / "tabela_precos_materiais.csv"
+CSV_CUSTOS_FIXOS = VENDAS_DIR / "custos_fixos_mvm.csv"
 CSV_ORCAMENTOS = VENDAS_DIR / "orcamentos_mvm.csv"
 CSV_FECHAMENTO = VENDAS_DIR / "fechamento_mensal_mvm.csv"
 
 ZONAS_FRETE = {
-    "Zona A — ABC / Rudge Ramos": {"frete_base": 180.0, "margem_min": 0.30},
-    "Zona B — São Paulo (Capital)": {"frete_base": 420.0, "margem_min": 0.32},
-    "Zona C — Litoral": {"frete_base": 850.0, "margem_min": 0.35},
-    "Zona D — Interior (até 2h)": {"frete_base": 1200.0, "margem_min": 0.38},
+    "Zona A — ABC / Rudge Ramos": {"frete_base": 180.0, "margem_min": 0.25},
+    "Zona B — São Paulo (Capital)": {"frete_base": 420.0, "margem_min": 0.28},
+    "Zona C — Litoral": {"frete_base": 850.0, "margem_min": 0.30},
+    "Zona D — Interior (até 2h)": {"frete_base": 1200.0, "margem_min": 0.32},
 }
 
 
@@ -98,6 +99,34 @@ def salvar_cliente(novo: dict) -> None:
     df.to_csv(CSV_CLIENTES, index=False, encoding="utf-8-sig")
 
 
+def carregar_custos_fixos() -> pd.DataFrame:
+    if CSV_CUSTOS_FIXOS.exists():
+        return pd.read_csv(CSV_CUSTOS_FIXOS, encoding="utf-8-sig")
+    padrao = pd.DataFrame([
+        {"item": "Aluguel da Marcenaria", "tipo": "Mensal", "valor_brl": 2500.00, "observacao": "Fixo mensal"},
+        {"item": "Energia Elétrica", "tipo": "Mensal", "valor_brl": 650.00, "observacao": "Média mensal"},
+        {"item": "Água", "tipo": "Mensal", "valor_brl": 120.00, "observacao": "Média mensal"},
+        {"item": "Contador", "tipo": "Mensal", "valor_brl": 350.00, "observacao": "Mensalidade"},
+        {"item": "Internet / Telefone", "tipo": "Mensal", "valor_brl": 150.00, "observacao": "Fixo mensal"},
+        {"item": "Reserva Manutenção Máquinas/Oficina", "tipo": "Anual (÷12)", "valor_brl": 2400.00, "observacao": "Guardado p/ uso anual"},
+        {"item": "Reserva Reposição de Ferramentas", "tipo": "Anual (÷12)", "valor_brl": 1800.00, "observacao": "Discos, brocas, lixas etc."},
+    ])
+    padrao.to_csv(CSV_CUSTOS_FIXOS, index=False, encoding="utf-8-sig")
+    return padrao
+
+
+def calcular_resumo_oficina(df_cf: pd.DataFrame, dias_uteis: int) -> tuple[float, float, pd.DataFrame]:
+    df = df_cf.copy()
+    df["valor_brl"] = pd.to_numeric(df["valor_brl"], errors="coerce").fillna(0.0)
+    df["custo_mensal_equiv"] = df.apply(
+        lambda r: r["valor_brl"] / 12.0 if "Anual" in str(r["tipo"]) else r["valor_brl"],
+        axis=1,
+    )
+    total_mensal = float(df["custo_mensal_equiv"].sum())
+    custo_dia = (total_mensal / dias_uteis) if dias_uteis > 0 else 0.0
+    return total_mensal, custo_dia, df
+
+
 def carregar_precos() -> pd.DataFrame:
     if CSV_PRECOS.exists():
         return pd.read_csv(CSV_PRECOS, encoding="utf-8-sig")
@@ -156,6 +185,51 @@ def atualizar_preco_item(nome_item: str, novo_preco: float) -> None:
         df.to_csv(CSV_PRECOS, index=False, encoding="utf-8-sig")
 
 
+def importar_pecas_csv(arquivo) -> list[dict]:
+    df = None
+    for sep in (";", ",", "\t"):
+        for enc in ("utf-8-sig", "latin-1"):
+            try:
+                arquivo.seek(0)
+                tmp = pd.read_csv(arquivo, sep=sep, encoding=enc)
+                if len(tmp.columns) >= 3:
+                    df = tmp
+                    break
+            except Exception:
+                continue
+        if df is not None:
+            break
+
+    if df is None or df.empty:
+        return []
+
+    def achar_coluna(candidatos):
+        for col in df.columns:
+            norm = str(col).strip().lower()
+            for c in candidatos:
+                if c in norm:
+                    return col
+        return None
+
+    col_nome = achar_coluna(["nome", "descr", "peca", "peça", "item", "modulo", "módulo"])
+    col_comp = achar_coluna(["comprimento", "comp", "altura", "length", "height"])
+    col_larg = achar_coluna(["largura", "larg", "profund", "width", "depth"])
+    col_qtd = achar_coluna(["qtd", "qtde", "quant", "qty"])
+
+    pecas = []
+    for idx, row in df.iterrows():
+        nome = str(row[col_nome]).strip() if col_nome and pd.notna(row[col_nome]) else f"Peça {idx + 1}"
+        try:
+            comp = int(round(float(str(row[col_comp]).replace(",", ".").strip()))) if col_comp else 0
+            larg = int(round(float(str(row[col_larg]).replace(",", ".").strip()))) if col_larg else 0
+            qtd = max(1, int(round(float(str(row[col_qtd]).replace(",", ".").strip())))) if col_qtd else 1
+        except Exception:
+            continue
+        if comp > 0 and larg > 0:
+            pecas.append({"nome": nome, "comprimento_mm": comp, "largura_mm": larg, "qtd": qtd})
+    return pecas
+
+
 def salvar_orcamento_csv(registro: dict) -> pd.DataFrame:
     df = pd.read_csv(CSV_ORCAMENTOS, encoding="utf-8-sig") if CSV_ORCAMENTOS.exists() else pd.DataFrame()
     df = pd.concat([df, pd.DataFrame([registro])], ignore_index=True)
@@ -179,11 +253,14 @@ def formatar_orcamento_txt(registro: dict, itens: list[dict]) -> str:
         "",
         "--- RESUMO FINANCEIRO ---",
         f"Materiais + Ferragens: R$ {registro['custo_materiais_ferragens']:.2f}",
+        f"Dias de Marcenaria ({registro.get('dias_projeto', 0)} dia(s) x R$ {registro.get('custo_dia_oficina', 0):.2f}): R$ {registro.get('custo_oficina_projeto', 0):.2f}",
         f"Mão de Obra / Montagem: R$ {registro['mao_de_obra']:.2f}",
         f"Frete / Logística: R$ {registro['frete']:.2f}",
-        f"Custo Total: R$ {registro['custo_total']:.2f}",
+        f"Custo Total Direto: R$ {registro['custo_total']:.2f}",
+        f"Imposto Nota ({registro.get('imposto_pct', 0):.1f}%): R$ {registro.get('imposto_brl', 0):.2f}",
+        f"Comissão Vendedor ({registro.get('comissao_vendedor_pct', 0):.1f}%): R$ {registro.get('comissao_vendedor_brl', 0):.2f}",
         f"Preço Final Cliente: R$ {registro['preco_venda']:.2f}",
-        f"Lucro Estimado: R$ {registro['lucro_estimado']:.2f}",
+        f"Lucro Líquido Marcenaria: R$ {registro['lucro_estimado']:.2f}",
     ])
     return "\n".join(linhas)
 
@@ -289,22 +366,35 @@ def montar_dashboard_html(receitas: float, despesas: float, lucro: float, margem
 </html>"""
 
 
+# Pré-carrega custos fixos para mostrar o custo/dia na sidebar e usar no orçamento
+df_cf_init = carregar_custos_fixos()
+if "dias_uteis_mes" not in st.session_state:
+    st.session_state["dias_uteis_mes"] = 22
+if "imposto_padrao_pct" not in st.session_state:
+    st.session_state["imposto_padrao_pct"] = 6.0
+
+total_cf_init, custo_dia_init, _ = calcular_resumo_oficina(df_cf_init, st.session_state["dias_uteis_mes"])
+st.session_state["custo_fixo_mensal"] = total_cf_init
+st.session_state["custo_dia_oficina"] = custo_dia_init
+
 with st.sidebar:
     st.markdown(f"**Usuário:** `{st.session_state.get('usuario_logado', '')}`")
-    st.caption(f"Pasta local: `{VENDAS_DIR}`")
+    st.metric("Dia de Marcenaria", f"R$ {custo_dia_init:,.2f}")
+    st.caption(f"Base mensal: R$ {total_cf_init:,.2f} / {st.session_state['dias_uteis_mes']} dias")
     if st.button("🔒 Sair / Bloquear", use_container_width=True):
         st.session_state["autenticado_mvm"] = False
         st.rerun()
 
 st.title(f"🪵 {APP_NOME} — Gestão, Plano de Corte & Orçamento")
-st.caption("Base Rudge Ramos (SBC) • Catálogo Leo Madeiras • CSV local + Exportação pro PC")
+st.caption("Base Rudge Ramos (SBC) • Catálogo Leo Madeiras • Custo/Dia da Marcenaria + Importação Promob")
 
-aba_cad, aba_corte, aba_mat, aba_lucro, aba_mes = st.tabs([
+aba_cad, aba_corte, aba_mat, aba_gastos, aba_lucro, aba_mes = st.tabs([
     "1. Clientes (CSV)",
     "2. Plano de Corte",
     "3. Materiais & Ferragens (Leo)",
-    "4. Orçamento Final",
-    "5. Fechamento Mensal & Dashboard",
+    "4. Gastos da Marcenaria (Dia/Mês)",
+    "5. Orçamento Final",
+    "6. Fechamento Mensal & Dashboard",
 ])
 
 with aba_cad:
@@ -385,17 +475,54 @@ with aba_corte:
         st.success("Preço da chapa atualizado no CSV!")
         st.rerun()
 
-    permitir_giro = st.checkbox("Permitir girar peça 90° (desmarque se houver veio direcional)", value=True)
-
     if "pecas_corte" not in st.session_state:
         st.session_state.pecas_corte = [
             {"nome": "Lateral Armário", "comprimento_mm": 700, "largura_mm": 550, "qtd": 4},
             {"nome": "Base / Topo", "comprimento_mm": 800, "largura_mm": 550, "qtd": 2},
             {"nome": "Porta", "comprimento_mm": 695, "largura_mm": 395, "qtd": 4},
         ]
+
+    with st.expander("📥 Importar CSV de peças do Promob (somente medidas, sem material)"):
+        st.caption("Aceita CSV com `;` ou `,` contendo colunas de nome/descrição, comprimento/altura, largura/profundidade e quantidade.")
+        arq_promob = st.file_uploader("Enviar CSV do Promob", type=["csv"], key="upload_promob_csv")
+        ci1, ci2 = st.columns(2)
+        if ci1.button("📲 Carregar peças do CSV na tabela", use_container_width=True):
+            if not arq_promob:
+                st.warning("Envie um arquivo CSV primeiro.")
+            else:
+                novas_pecas = importar_pecas_csv(arq_promob)
+                if novas_pecas:
+                    st.session_state.pecas_corte = novas_pecas
+                    st.success(f"{len(novas_pecas)} peça(s) importada(s) do CSV!")
+                    st.rerun()
+                else:
+                    st.error("Não consegui identificar colunas de comprimento/largura válidas no CSV.")
+        modelo_csv = pd.DataFrame([
+            {"nome": "Lateral Armário", "comprimento_mm": 700, "largura_mm": 550, "qtd": 4},
+            {"nome": "Base / Topo", "comprimento_mm": 800, "largura_mm": 550, "qtd": 2},
+        ]).to_csv(index=False, sep=";", encoding="utf-8-sig")
+        ci2.download_button(
+            "⬇️ Baixar modelo CSV",
+            data=modelo_csv,
+            file_name="modelo_pecas_promob.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+    permitir_giro = st.checkbox("Permitir girar peça 90° (desmarque se houver veio direcional)", value=True)
     df_pecas = st.data_editor(pd.DataFrame(st.session_state.pecas_corte), num_rows="dynamic", use_container_width=True, key="editor_pecas")
 
-    if st.button("🚀 Calcular Placas & Puxar para o Orçamento", type="primary"):
+    ce1, ce2 = st.columns(2)
+    calcular_corte = ce1.button("🚀 Calcular Placas & Puxar para o Orçamento", type="primary", use_container_width=True)
+    ce2.download_button(
+        "⬇️ Exportar lista de peças (.csv)",
+        data=df_pecas.to_csv(index=False, sep=";", encoding="utf-8-sig"),
+        file_name=f"plano_corte_pecas_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+
+    if calcular_corte:
         pecas_validas = [r for r in df_pecas.to_dict("records") if r.get("comprimento_mm") and r.get("largura_mm") and r.get("qtd")]
         chapas = otimizar_plano_corte(pecas_validas, chapa_l, chapa_w, serra, permitir_giro)
         qtd_chapas = len(chapas)
@@ -421,7 +548,7 @@ with aba_corte:
         m1.metric("Placas Necessárias", f"{qtd_chapas}")
         m2.metric("Valor Unitário Usado", f"R$ {preco_chapa:,.2f}")
         m3.metric("Subtotal Chapas (No Orçamento)", f"R$ {custo_chapas:,.2f}")
-        st.success("Plano de corte puxado para o orçamento! Agora vá na aba **3. Materiais & Ferragens** para incluir só as ferragens.")
+        st.success("Plano de corte puxado para o orçamento! Agora vá na aba **3. Materiais & Ferragens**.")
 
         for idx, ch in enumerate(chapas):
             fig, _ = desenhar_chapa(ch, idx, chapa_l, chapa_w)
@@ -488,34 +615,104 @@ with aba_mat:
             edit_cat.to_csv(CSV_PRECOS, index=False, encoding="utf-8-sig")
             st.success("Tabela salva!")
 
+with aba_gastos:
+    st.subheader(f"Gastos da Marcenaria → Custo do Dia (`{CSV_CUSTOS_FIXOS.name}`)")
+    st.caption("Edite seus custos fixos mensais e reservas anuais (manutenção e ferramentas são divididas por 12 automaticamente). O valor do dia vai direto pro Orçamento Final.")
+
+    cg1, cg2 = st.columns(2)
+    dias_uteis = int(cg1.number_input("Dias úteis trabalhados por mês", min_value=1, max_value=31, value=int(st.session_state["dias_uteis_mes"]), step=1))
+    imposto_padrao = float(cg2.number_input("Imposto padrão da nota de venda (%)", min_value=0.0, max_value=35.0, value=float(st.session_state["imposto_padrao_pct"]), step=0.5))
+    st.session_state["dias_uteis_mes"] = dias_uteis
+    st.session_state["imposto_padrao_pct"] = imposto_padrao
+
+    df_cf_edit = st.data_editor(
+        carregar_custos_fixos(),
+        num_rows="dynamic",
+        use_container_width=True,
+        column_config={
+            "tipo": st.column_config.SelectboxColumn("Frequência", options=["Mensal", "Anual (÷12)"], required=True),
+            "valor_brl": st.column_config.NumberColumn("Valor (R$)", min_value=0.0, step=50.0, format="R$ %.2f"),
+        },
+        key="editor_custos_fixos",
+    )
+
+    total_mensal_cf, custo_dia_cf, df_cf_calc = calcular_resumo_oficina(df_cf_edit, dias_uteis)
+    st.session_state["custo_fixo_mensal"] = total_mensal_cf
+    st.session_state["custo_dia_oficina"] = custo_dia_cf
+
+    cm1, cm2, cm3 = st.columns(3)
+    cm1.metric("Custo Fixo Mensal (Equivalente)", f"R$ {total_mensal_cf:,.2f}")
+    cm2.metric("Custo de 1 Dia de Marcenaria", f"R$ {custo_dia_cf:,.2f}")
+    cm3.metric("Imposto Padrão da Nota", f"{imposto_padrao:.1f}%")
+
+    bc1, bc2 = st.columns(2)
+    if bc1.button("💾 Salvar Gastos da Marcenaria", type="primary", use_container_width=True):
+        df_cf_edit.to_csv(CSV_CUSTOS_FIXOS, index=False, encoding="utf-8-sig")
+        st.success(f"Salvo em `{CSV_CUSTOS_FIXOS.name}`! Novo custo/dia: **R$ {custo_dia_cf:,.2f}**.")
+        st.rerun()
+    bc2.download_button(
+        "⬇️ Baixar Gastos da Marcenaria (.csv)",
+        data=df_cf_calc.to_csv(index=False, encoding="utf-8-sig"),
+        file_name=CSV_CUSTOS_FIXOS.name,
+        mime="text/csv",
+        use_container_width=True,
+    )
+
 with aba_lucro:
-    st.subheader("Orçamento Final — Material do Plano + Ferragens + Montagem & Frete")
+    st.subheader("Orçamento Final — Material + Dias de Marcenaria + Montagem, Imposto & Vendedor")
     cliente_orc = st.text_input("Nome do Cliente / Projeto", value="Orçamento Cliente")
     zona_sel = st.selectbox("Zona de Frete / Logística (saindo de Rudge Ramos)", list(ZONAS_FRETE.keys()))
     info_zona = ZONAS_FRETE[zona_sel]
 
     custo_mat_auto = float(st.session_state.get("total_materiais_orc", 0.0))
+    custo_dia_atual = float(st.session_state.get("custo_dia_oficina", 0.0))
 
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4, col5 = st.columns(5)
     col1.metric("Material + Ferragem (Auto)", f"R$ {custo_mat_auto:,.2f}")
-    mao_obra = col2.number_input("Mão de Obra / Montagem (R$)", min_value=0.0, value=900.0, step=50.0)
-    frete = col3.number_input("Frete / Logística (R$)", min_value=0.0, value=float(info_zona["frete_base"]), step=20.0)
-    preco_venda_manual = col4.number_input("Preço Cobrado ao Cliente (R$) (0 = sugerido)", min_value=0.0, value=0.0, step=100.0)
+    dias_projeto = float(col2.number_input("Dias de Marcenaria no Projeto", min_value=0.0, value=3.0, step=0.5))
+    mao_obra = col3.number_input("Mão de Obra / Montagem (R$)", min_value=0.0, value=900.0, step=50.0)
+    frete = col4.number_input("Frete / Logística (R$)", min_value=0.0, value=float(info_zona["frete_base"]), step=20.0)
+    preco_venda_manual = col5.number_input("Preço Cobrado (R$) (0 = sugerido)", min_value=0.0, value=0.0, step=100.0)
 
-    margem = st.slider("Margem Alvo (%)", 0, 60, int(info_zona["margem_min"] * 100))
-    custo_total = custo_mat_auto + mao_obra + frete
-    preco_sugerido = custo_total / (1 - margem / 100) if (custo_total > 0 and margem < 100) else custo_total
+    custo_oficina_projeto = dias_projeto * custo_dia_atual
+
+    ci_imp, cv1, cv2 = st.columns([1.2, 1.8, 1])
+    imposto_pct = ci_imp.number_input("Imposto da nota (%)", min_value=0.0, max_value=35.0, value=float(st.session_state.get("imposto_padrao_pct", 6.0)), step=0.5)
+    incluir_vendedor = cv1.checkbox("Incluir comissão do vendedor nesta venda?", value=True)
+    comissao_pct = cv2.number_input(
+        "Comissão vendedor (%)",
+        min_value=0.0,
+        max_value=30.0,
+        value=8.0,
+        step=0.5,
+        disabled=not incluir_vendedor,
+    )
+    comissao_aplicada = comissao_pct if incluir_vendedor else 0.0
+
+    margem = st.slider("Margem Líquida Alvo da Marcenaria (%)", 0, 60, int(info_zona["margem_min"] * 100))
+    custo_total = custo_mat_auto + custo_oficina_projeto + mao_obra + frete
+
+    divisor = 1.0 - (margem + comissao_aplicada + imposto_pct) / 100.0
+    if custo_total > 0 and divisor > 0:
+        preco_sugerido = custo_total / divisor
+    else:
+        preco_sugerido = custo_total
+
     preco_final = preco_venda_manual if preco_venda_manual > 0 else preco_sugerido
-    lucro_liq = preco_final - custo_total
+    imposto_brl = preco_final * (imposto_pct / 100.0)
+    comissao_brl = preco_final * (comissao_aplicada / 100.0)
+    lucro_liq = preco_final - custo_total - imposto_brl - comissao_brl
     margem_real = (lucro_liq / preco_final * 100) if preco_final > 0 else 0.0
 
     st.divider()
-    r1, r2 = st.columns(2)
-    r1.metric("Custo Total (Mat. + Montagem + Frete)", f"R$ {custo_total:,.2f}")
-    r2.metric("Preço Sugerido (Margem Alvo)", f"R$ {preco_sugerido:,.2f}")
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric(f"Custo Oficina ({dias_projeto:g}d)", f"R$ {custo_oficina_projeto:,.2f}")
+    r2.metric("Custo Total Direto", f"R$ {custo_total:,.2f}")
+    r3.metric(f"Imposto + Comissão", f"R$ {(imposto_brl + comissao_brl):,.2f}")
+    r4.metric("Preço Sugerido", f"R$ {preco_sugerido:,.2f}")
 
     if lucro_liq > 0:
-        cor_bg, cor_borda, cor_txt, tag = "#DCFCE7", "#16A34A", "#14532D", "LUCRO ESTIMADO (SAUDÁVEL)"
+        cor_bg, cor_borda, cor_txt, tag = "#DCFCE7", "#16A34A", "#14532D", "LUCRO LÍQUIDO REAL (APÓS OFICINA, IMPOSTO E VENDEDOR)"
     elif lucro_liq < 0:
         cor_bg, cor_borda, cor_txt, tag = "#FEE2E2", "#DC2626", "#7F1D1D", "PREJUÍZO / PERDENDO DINHEIRO"
     else:
@@ -526,7 +723,7 @@ with aba_lucro:
         <div style="background:{cor_bg};border-left:6px solid {cor_borda};padding:16px 20px;border-radius:8px;color:{cor_txt};">
             <div style="font-size:13px;font-weight:700;letter-spacing:0.5px;">{tag}</div>
             <div style="font-size:32px;font-weight:800;margin-top:4px;">R$ {lucro_liq:,.2f}</div>
-            <div style="font-size:14px;margin-top:2px;">Preço Final: R$ {preco_final:,.2f} • Margem Real: {margem_real:.1f}%</div>
+            <div style="font-size:14px;margin-top:2px;">Preço Final: R$ {preco_final:,.2f} • Imposto: R$ {imposto_brl:,.2f} • Comissão: R$ {comissao_brl:,.2f} • Margem Real: {margem_real:.1f}%</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -538,9 +735,16 @@ with aba_lucro:
             "cliente": cliente_orc,
             "zona_frete": zona_sel,
             "custo_materiais_ferragens": round(custo_mat_auto, 2),
+            "dias_projeto": round(dias_projeto, 2),
+            "custo_dia_oficina": round(custo_dia_atual, 2),
+            "custo_oficina_projeto": round(custo_oficina_projeto, 2),
             "mao_de_obra": round(mao_obra, 2),
             "frete": round(frete, 2),
             "custo_total": round(custo_total, 2),
+            "imposto_pct": round(imposto_pct, 2),
+            "imposto_brl": round(imposto_brl, 2),
+            "comissao_vendedor_pct": round(comissao_aplicada, 2),
+            "comissao_vendedor_brl": round(comissao_brl, 2),
             "margem_alvo_pct": margem,
             "preco_venda": round(preco_final, 2),
             "lucro_estimado": round(lucro_liq, 2),
@@ -612,10 +816,24 @@ with aba_mes:
                     "arquivo_origem": arq.name,
                 }))
                 frames.append(pd.DataFrame({
-                    "mes_ref": mes_col, "tipo": "Despesa (Material/Ferragem)", "categoria": "Custo Projeto",
+                    "mes_ref": mes_col, "tipo": "Despesa (Material/Oficina/Mão de Obra)", "categoria": "Custo Projeto",
                     "valor_brl": pd.to_numeric(df_tmp.get("custo_total", 0), errors="coerce").fillna(0.0),
                     "arquivo_origem": arq.name,
                 }))
+                if "imposto_brl" in df_tmp.columns:
+                    imp_vals = pd.to_numeric(df_tmp["imposto_brl"], errors="coerce").fillna(0.0)
+                    if (imp_vals > 0).any():
+                        frames.append(pd.DataFrame({
+                            "mes_ref": mes_col, "tipo": "Despesa (Imposto Nota)", "categoria": "Imposto",
+                            "valor_brl": imp_vals, "arquivo_origem": arq.name,
+                        }))
+                if "comissao_vendedor_brl" in df_tmp.columns:
+                    com_vals = pd.to_numeric(df_tmp["comissao_vendedor_brl"], errors="coerce").fillna(0.0)
+                    if (com_vals > 0).any():
+                        frames.append(pd.DataFrame({
+                            "mes_ref": mes_col, "tipo": "Despesa (Comissão Vendedor)", "categoria": "Comissão Vendedor",
+                            "valor_brl": com_vals, "arquivo_origem": arq.name,
+                        }))
             else:
                 if "valor_brl" not in df_tmp.columns:
                     for cand in ("valor", "total", "subtotal", "preco_venda"):
