@@ -617,8 +617,48 @@ with aba_cad:
                 })
                 st.success(f"Cliente **{nome}** salvo no disco local e pronto para baixar!")
     df_cli = carregar_clientes()
+
+    with st.expander("?? Importar / Restaurar CSV de clientes do PC"):
+        arq_cli = st.file_uploader("Enviar clientes_marcenaria_virtus_mobile.csv", type=["csv"], key="upload_cli_csv")
+        if st.button("?? Restaurar / Substituir lista pelo CSV enviado"):
+            if arq_cli:
+                df_imp = pd.read_csv(arq_cli, encoding="utf-8-sig")
+                df_imp.to_csv(CSV_CLIENTES, index=False, encoding="utf-8-sig")
+                st.success(f"{len(df_imp)} cliente(s) restaurado(s)!")
+                st.rerun()
+            else:
+                st.warning("Selecione um arquivo CSV primeiro.")
+
     st.metric("Total de Clientes", len(df_cli))
-    st.dataframe(df_cli, use_container_width=True, hide_index=True)
+    st.caption("Mude o Status direto na tabela ou selecione uma linha e aperte Delete para remover. Depois clique em Salvar altera??es.")
+
+    df_cli_edit = st.data_editor(
+        df_cli,
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "status": st.column_config.SelectboxColumn(
+                "Status",
+                options=[
+                    "Pendente",
+                    "Visita Agendada",
+                    "Or?amento Enviado",
+                    "Pedido Aceito",
+                    "Come?ando a Obra",
+                    "Obra Terminada",
+                    "Perdido",
+                ],
+                required=True,
+            )
+        },
+        key="editor_clientes_mvm",
+    )
+
+    if st.button("?? Salvar altera??es / exclus?es dos clientes", type="primary"):
+        df_cli_edit.to_csv(CSV_CLIENTES, index=False, encoding="utf-8-sig")
+        st.success("Lista de clientes atualizada!")
+        st.rerun()
 
     d1, d2 = st.columns(2)
     d1.download_button(
