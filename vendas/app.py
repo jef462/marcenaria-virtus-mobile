@@ -1142,27 +1142,27 @@ with aba_lucro:
     pa3.link_button("✉️ Abrir no E-mail", url=mailto_url, use_container_width=True)
 
 with aba_mes:
-    st.subheader(f"Fechamento Mensal & Dashboard → `{CSV_FECHAMENTO.name}`")
-    st.caption("Importe todos os CSVs do mês para liberar o dashboard. Depois de analisar, clique em Limpar lote.")
+    st.subheader(f"Fechamento Mensal & Dashboard ? `{CSV_FECHAMENTO.name}`")
+    st.caption("Importe os CSVs de or?amentos/fechamento do m?s para liberar os 4 pain?is.")
 
     if "lote_csv_key" not in st.session_state:
         st.session_state.lote_csv_key = 0
 
     c_up, c_clr = st.columns([4, 1])
     arquivos_mes = c_up.file_uploader(
-        "Importar CSVs do mês",
+        "Importar CSVs do m?s",
         type=["csv"],
         accept_multiple_files=True,
         key=f"upload_fechamento_{st.session_state.lote_csv_key}",
     )
-    if c_clr.button("🗑️ Limpar lote", use_container_width=True):
+    if c_clr.button("??? Limpar lote", use_container_width=True):
         st.session_state.lote_csv_key += 1
         st.rerun()
 
     if not arquivos_mes:
-        st.info("Dashboard bloqueado: importe todos os arquivos CSV do mês acima para gerar o fechamento.")
+        st.info("Pain?is bloqueados: importe os CSVs do m?s acima para gerar o fechamento.")
     else:
-        frames = []
+        raw_frames = []
         for arq in arquivos_mes:
             try:
                 df_tmp = pd.read_csv(arq, encoding="utf-8-sig")
@@ -1170,93 +1170,116 @@ with aba_mes:
                 arq.seek(0)
                 df_tmp = pd.read_csv(arq, sep=";", encoding="utf-8-sig")
             df_tmp["arquivo_origem"] = arq.name
+            raw_frames.append(df_tmp)
 
-            if "tipo" not in df_tmp.columns and "preco_venda" in df_tmp.columns:
-                mes_col = pd.to_datetime(df_tmp.get("data", ""), errors="coerce").dt.strftime("%Y-%m").fillna(datetime.now().strftime("%Y-%m"))
-                frames.append(pd.DataFrame({
-                    "mes_ref": mes_col, "tipo": "Receita (Venda)", "categoria": "Projeto Sob Medida",
-                    "valor_brl": pd.to_numeric(df_tmp["preco_venda"], errors="coerce").fillna(0.0),
-                    "arquivo_origem": arq.name,
-                }))
-                frames.append(pd.DataFrame({
-                    "mes_ref": mes_col, "tipo": "Despesa (Material/Oficina/Mão de Obra)", "categoria": "Custo Projeto",
-                    "valor_brl": pd.to_numeric(df_tmp.get("custo_total", 0), errors="coerce").fillna(0.0),
-                    "arquivo_origem": arq.name,
-                }))
-                if "imposto_brl" in df_tmp.columns:
-                    imp_vals = pd.to_numeric(df_tmp["imposto_brl"], errors="coerce").fillna(0.0)
-                    if (imp_vals > 0).any():
-                        frames.append(pd.DataFrame({
-                            "mes_ref": mes_col, "tipo": "Despesa (Imposto Nota)", "categoria": "Imposto",
-                            "valor_brl": imp_vals, "arquivo_origem": arq.name,
-                        }))
-                if "comissao_vendedor_brl" in df_tmp.columns:
-                    com_vals = pd.to_numeric(df_tmp["comissao_vendedor_brl"], errors="coerce").fillna(0.0)
-                    if (com_vals > 0).any():
-                        frames.append(pd.DataFrame({
-                            "mes_ref": mes_col, "tipo": "Despesa (Comissão Vendedor)", "categoria": "Comissão Vendedor",
-                            "valor_brl": com_vals, "arquivo_origem": arq.name,
-                        }))
+        df_raw = pd.concat(raw_frames, ignore_index=True)
+
+        # Normaliza colunas de or?amento quando vierem do export da Aba 5
+        if "preco_venda" in df_raw.columns:
+            df_base = df_raw.copy()
+            df_base["mes_ref"] = pd.to_datetime(df_base.get("data", ""), errors="coerce").dt.strftime("%Y-%m").fillna(datetime.now().strftime("%Y-%m"))
+            for col_num in [
+                "preco_venda", "custo_materiais_ferragens", "custo_oficina_projeto",
+                "mao_de_obra", "frete", "custo_total", "imposto_brl",
+                "comissao_vendedor_brl", "lucro_estimado",
+            ]:
+                df_base[col_num] = pd.to_numeric(df_base.get(col_num, 0.0), errors="coerce").fillna(0.0)
+
+            if "com_nf" in df_base.columns:
+                df_base["nf_status"] = df_base["com_nf"].astype(str).str.lower().isin(["true", "1", "sim", "yes"]).map({True: "Com NF", False: "Sem NF"})
             else:
-                if "valor_brl" not in df_tmp.columns:
-                    for cand in ("valor", "total", "subtotal", "preco_venda"):
-                        if cand in df_tmp.columns:
-                            df_tmp["valor_brl"] = df_tmp[cand]
-                            break
-                if "tipo" not in df_tmp.columns:
-                    val_num = pd.to_numeric(df_tmp.get("valor_brl", 0), errors="coerce").fillna(0.0)
-                    df_tmp["tipo"] = val_num.apply(lambda v: "Receita (Venda)" if v >= 0 else "Despesa")
-                    df_tmp["valor_brl"] = val_num.abs()
-                if "categoria" not in df_tmp.columns:
-                    df_tmp["categoria"] = "Geral"
-                if "mes_ref" not in df_tmp.columns:
-                    df_tmp["mes_ref"] = datetime.now().strftime("%Y-%m")
-                frames.append(df_tmp)
+                df_base["nf_status"] = df_base["imposto_brl"].apply(lambda v: "Com NF" if v > 0 else "Sem NF")
 
-        df_mes = pd.concat(frames, ignore_index=True)
-        df_mes["valor_brl"] = pd.to_numeric(df_mes["valor_brl"], errors="coerce").fillna(0.0)
-        df_mes["tipo_str"] = df_mes["tipo"].astype(str)
+            meses_disp = sorted(df_base["mes_ref"].dropna().unique().tolist())
+            mes_sel = st.selectbox("Filtrar m?s de refer?ncia", ["Todos"] + meses_disp)
+            df_f = df_base if mes_sel == "Todos" else df_base[df_base["mes_ref"] == mes_sel]
 
-        receitas = df_mes[df_mes["tipo_str"].str.startswith("Receita", na=False)]["valor_brl"].sum()
-        despesas = df_mes[df_mes["tipo_str"].str.startswith("Despesa", na=False)]["valor_brl"].sum()
-        lucro = receitas - despesas
-        margem_real = (lucro / receitas * 100) if receitas > 0 else 0.0
+            receita_total = float(df_f["preco_venda"].sum())
+            mat_total = float(df_f["custo_materiais_ferragens"].sum())
+            mo_total = float(df_f["mao_de_obra"].sum())
+            frete_total = float(df_f["frete"].sum())
+            oficina_total = float(df_f["custo_oficina_projeto"].sum())
+            com_total = float(df_f["comissao_vendedor_brl"].sum())
+            imp_total = float(df_f["imposto_brl"].sum())
+            lucro_total = float(df_f["lucro_estimado"].sum())
+            margem_media = (lucro_total / receita_total * 100.0) if receita_total > 0 else 0.0
+            qtd_clientes_mes = int(df_f["cliente"].astype(str).str.strip().nunique()) if "cliente" in df_f.columns else len(df_f)
 
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Receitas do Mês", f"R$ {receitas:,.2f}")
-        k2.metric("Despesas do Mês", f"R$ {despesas:,.2f}")
-        k3.metric("Lucro / Prejuízo", f"R$ {lucro:,.2f}")
-        k4.metric("Margem Líquida", f"{margem_real:.1f}%")
+            sub1, sub2, sub3, sub4 = st.tabs([
+                "1. Resumo & Clientes",
+                "2. Custos (Mat / M.O. / Frete)",
+                "3. Fiscal (Com NF vs Sem NF)",
+                "4. Tabela & Exportar",
+            ])
 
-        if HAS_PLOTLY:
-            g1, g2 = st.columns(2)
-            df_cat = df_mes.groupby(["categoria", "tipo_str"], as_index=False)["valor_brl"].sum().sort_values("valor_brl", ascending=False)
-            g1.plotly_chart(px.bar(df_cat, x="categoria", y="valor_brl", color="tipo_str", barmode="group", title="Receitas vs. Despesas por Categoria"), use_container_width=True)
-            df_arq = df_mes.groupby("arquivo_origem", as_index=False)["valor_brl"].sum()
-            g2.plotly_chart(px.pie(df_arq, names="arquivo_origem", values="valor_brl", title="Participação por CSV Importado"), use_container_width=True)
+            with sub1:
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Receita do M?s", f"R$ {receita_total:,.2f}")
+                k2.metric("Lucro L?quido", f"R$ {lucro_total:,.2f}")
+                k3.metric("Margem Real", f"{margem_media:.1f}%")
+                k4.metric("Clientes no M?s", f"{qtd_clientes_mes}")
+
+                df_res = pd.DataFrame({
+                    "Bloco": ["Receita", "Material+Ferragem", "M?o de Obra", "Frete", "Oficina", "Comiss?o", "Imposto", "Lucro L?quido"],
+                    "Valor (R$)": [receita_total, mat_total, mo_total, frete_total, oficina_total, com_total, imp_total, lucro_total],
+                })
+                if HAS_PLOTLY:
+                    st.plotly_chart(px.bar(df_res, x="Bloco", y="Valor (R$)", title="Vis?o Geral do Fechamento"), use_container_width=True)
+                else:
+                    st.bar_chart(df_res.set_index("Bloco"))
+
+            with sub2:
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Material + Ferragens", f"R$ {mat_total:,.2f}")
+                c2.metric("M?o de Obra", f"R$ {mo_total:,.2f}")
+                c3.metric("Frete", f"R$ {frete_total:,.2f}")
+                c4.metric("Oficina + Comiss?o", f"R$ {(oficina_total + com_total):,.2f}")
+
+                df_custos = pd.DataFrame({
+                    "Componente": ["Material + Ferragens", "M?o de Obra", "Frete", "Oficina (Dias)", "Comiss?o Vendedor"],
+                    "Valor (R$)": [mat_total, mo_total, frete_total, oficina_total, com_total],
+                })
+                if HAS_PLOTLY:
+                    st.plotly_chart(px.pie(df_custos, names="Componente", values="Valor (R$)", title="Composi??o dos Custos do M?s"), use_container_width=True)
+                else:
+                    st.dataframe(df_custos, use_container_width=True, hide_index=True)
+
+            with sub3:
+                df_nf = df_f.groupby("nf_status", as_index=False).agg(
+                    qtd_orcamentos=("preco_venda", "count"),
+                    receita=("preco_venda", "sum"),
+                    imposto=("imposto_brl", "sum"),
+                    lucro=("lucro_estimado", "sum"),
+                )
+                com_row = df_nf[df_nf["nf_status"] == "Com NF"]
+                sem_row = df_nf[df_nf["nf_status"] == "Sem NF"]
+                f1, f2, f3 = st.columns(3)
+                f1.metric("Com NF (Qtd / Receita)", f"{int(com_row['qtd_orcamentos'].sum())} ? R$ {float(com_row['receita'].sum()):,.2f}")
+                f2.metric("Sem NF (Qtd / Receita)", f"{int(sem_row['qtd_orcamentos'].sum())} ? R$ {float(sem_row['receita'].sum()):,.2f}")
+                f3.metric("Impostos Provisionados", f"R$ {imp_total:,.2f}")
+                st.dataframe(df_nf, use_container_width=True, hide_index=True)
+
+            with sub4:
+                st.dataframe(df_f, use_container_width=True, hide_index=True)
+                ts_mes = datetime.now().strftime("%Y%m%d_%H%M")
+                col_dl, col_html, col_save = st.columns(3)
+                col_dl.download_button(
+                    "?? Baixar Fechamento (.csv)",
+                    data=df_f.to_csv(index=False, encoding="utf-8-sig"),
+                    file_name=f"fechamento_mensal_{ts_mes}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+                col_html.download_button(
+                    "?? Salvar Relat?rio (.html)",
+                    data=montar_dashboard_html(receita_total, receita_total - lucro_total, lucro_total, margem_media, df_f),
+                    file_name=f"relatorio_fechamento_{ts_mes}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
+                if col_save.button("?? Gravar em fechamento_mensal_mvm.csv", use_container_width=True):
+                    df_f.to_csv(CSV_FECHAMENTO, index=False, encoding="utf-8-sig")
+                    st.success(f"Salvo em `{CSV_FECHAMENTO.name}`.")
         else:
-            st.bar_chart(df_mes.groupby("categoria")["valor_brl"].sum())
+            st.warning("O CSV importado n?o tem colunas de or?amento (como `preco_venda`). Exporte um or?amento na Aba 5 para usar os 4 pain?is.")
 
-        st.dataframe(df_mes, use_container_width=True, hide_index=True)
-
-        ts_mes = datetime.now().strftime("%Y%m%d_%H%M")
-        col_dl, col_html, col_save = st.columns(3)
-        col_dl.download_button(
-            "⬇️ Baixar Consolidado (.csv)",
-            data=df_mes.to_csv(index=False, encoding="utf-8-sig"),
-            file_name=f"fechamento_consolidado_{ts_mes}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
-        col_html.download_button(
-            "🌐 Salvar Dashboard (.html) no PC",
-            data=montar_dashboard_html(receitas, despesas, lucro, margem_real, df_mes),
-            file_name=f"dashboard_fechamento_{ts_mes}.html",
-            mime="text/html",
-            use_container_width=True,
-        )
-        if col_save.button("💾 Gravar em fechamento_mensal_mvm.csv", use_container_width=True):
-            base_cols = ["mes_ref", "tipo", "categoria", "valor_brl", "arquivo_origem"]
-            df_save = df_mes[[c for c in base_cols if c in df_mes.columns]].copy()
-            df_save.to_csv(CSV_FECHAMENTO, index=False, encoding="utf-8-sig")
-            st.success(f"Salvo em `{CSV_FECHAMENTO.name}`.")
