@@ -285,6 +285,28 @@ def importar_pecas_csv(arquivo) -> list[dict]:
     return pecas
 
 
+def mapear_ambientes_interesse(interesse: str) -> list[str]:
+    texto = str(interesse or "").lower()
+    mapa = {
+        "cozinha": "Cozinha",
+        "guarda-roupa": "Quarto",
+        "closet": "Quarto",
+        "quarto": "Quarto",
+        "banheiro": "Banheiro",
+        "gabinete": "Banheiro",
+        "home": "Home",
+        "cama": "Cama",
+        "c?moda": "C?moda",
+        "comoda": "C?moda",
+        "escrit?rio": "Escrit?rio",
+        "escritorio": "Escrit?rio",
+    }
+    encontrados = [v for k, v in mapa.items() if k in texto]
+    if "apartamento completo" in texto:
+        return ["Cozinha", "Quarto", "Banheiro", "Home"]
+    return encontrados or ["Cozinha"]
+
+
 def salvar_orcamento_csv(registro: dict) -> pd.DataFrame:
     df = pd.read_csv(CSV_ORCAMENTOS, encoding="utf-8-sig") if CSV_ORCAMENTOS.exists() else pd.DataFrame()
     df = pd.concat([df, pd.DataFrame([registro])], ignore_index=True)
