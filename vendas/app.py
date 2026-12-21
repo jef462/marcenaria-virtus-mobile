@@ -682,6 +682,26 @@ aba_cad, aba_corte, aba_mat, aba_gastos, aba_lucro, aba_mes = st.tabs([
 with aba_cad:
     st.subheader(f"Cadastro de Cliente → `{CSV_CLIENTES.name}`")
     with st.form("form_cliente", clear_on_submit=True):
+
+            # --- Documento (CPF / CNPJ) e Endere?o Completo ---
+            d_col1, d_col2 = st.columns([1.1, 2.4])
+            tipo_doc_cli = d_col1.selectbox("Tipo de Documento", ["CPF", "CNPJ"], key="cli_tipo_doc")
+            doc_cli_raw = d_col2.text_input(
+                "CPF ou CNPJ *",
+                placeholder="000.000.000-00 ou 00.000.000/0001-00",
+                key="cli_doc_num",
+            )
+
+            e1, e2, e3 = st.columns([2.6, 1.0, 1.5])
+            logradouro_cli = e1.text_input("Rua / Avenida / Logradouro *", placeholder="Ex.: Av. Senador Vergueiro", key="cli_logradouro")
+            numero_cli = e2.text_input("N?mero *", placeholder="Ex.: 1200", key="cli_numero")
+            complemento_cli = e3.text_input("Complemento", placeholder="Ex.: Apto 82, Bloco B / Sala 4", key="cli_complemento")
+
+            e4, e5, e6, e7 = st.columns([1.8, 1.8, 0.8, 1.2])
+            bairro_cli = e4.text_input("Bairro *", value="Rudge Ramos", key="cli_bairro")
+            cidade_cli = e5.text_input("Cidade *", value="S?o Bernardo do Campo", key="cli_cidade")
+            uf_cli = e6.text_input("UF", value="SP", max_chars=2, key="cli_uf")
+            cep_cli = e7.text_input("CEP", placeholder="09600-000", key="cli_cep")
         c1, c2, c3 = st.columns(3)
         nome = c1.text_input("Nome completo *")
         whatsapp = c2.text_input("WhatsApp (com DDD) *")
