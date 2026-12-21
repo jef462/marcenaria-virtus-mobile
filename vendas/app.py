@@ -1077,6 +1077,27 @@ with aba_lucro:
             use_container_width=True,
         )
 
+
+    # --- Vis?o interna em R$: Vendedor (8%) e Nota Fiscal ---
+    _imp_brl_tela = float(locals().get("imposto_brl", 0.0) or 0.0)
+    _com_brl_tela = float(locals().get("comissao_vendedor_brl", 0.0) or 0.0)
+    _imp_pct_tela = float(locals().get("imposto_pct", 0.0) or 0.0)
+    _com_pct_tela = float(locals().get("comissao_vendedor_pct", 0.0) or 0.0)
+    _pv_tela = float(locals().get("preco_venda", 0.0) or 0.0)
+    _luc_tela = float(locals().get("lucro_estimado", 0.0) or 0.0)
+    _ct_tela = float(locals().get("custo_total", 0.0) or 0.0)
+
+    st.markdown("#### ?? Quanto sai do caixa (C?lculo Interno da Marcenaria)")
+    d1, d2, d3, d4 = st.columns(4)
+    d1.metric(f"Comiss?o Vendedor ({_com_pct_tela:.1f}%)", f"R$ {_com_brl_tela:,.2f}")
+    d2.metric(f"Imposto / Nota Fiscal ({_imp_pct_tela:.1f}%)", f"R$ {_imp_brl_tela:,.2f}")
+    d3.metric("Total Vendedor + NF", f"R$ {(_com_brl_tela + _imp_brl_tela):,.2f}")
+    d4.metric("Pre?o p/ Cliente (embutido)", f"R$ {_pv_tela:,.2f}")
+    st.caption(
+        f"Resumo interno: Custo base R$ {_ct_tela:,.2f} + Comiss?o R$ {_com_brl_tela:,.2f} "
+        f"+ Nota R$ {_imp_brl_tela:,.2f} + Lucro l?quido R$ {_luc_tela:,.2f} = **R$ {_pv_tela:,.2f}**"
+    )
+
     st.divider()
     col_logo_prop, col_prop_hdr = st.columns([1, 7], vertical_alignment="center")
     with col_logo_prop:
