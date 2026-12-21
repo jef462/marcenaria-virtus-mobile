@@ -119,6 +119,26 @@ def tela_login() -> bool:
             return False
 
         with st.form("form_login_mvm"):
+
+            # --- Documento (CPF / CNPJ) e Endere?o Completo ---
+            d_col1, d_col2 = st.columns([1.1, 2.4])
+            tipo_doc_cli = d_col1.selectbox("Tipo de Documento", ["CPF", "CNPJ"], key="cli_tipo_doc")
+            doc_cli_raw = d_col2.text_input(
+                "CPF ou CNPJ *",
+                placeholder="000.000.000-00 ou 00.000.000/0001-00",
+                key="cli_doc_num",
+            )
+
+            e1, e2, e3 = st.columns([2.6, 1.0, 1.5])
+            logradouro_cli = e1.text_input("Rua / Avenida / Logradouro *", placeholder="Ex.: Av. Senador Vergueiro", key="cli_logradouro")
+            numero_cli = e2.text_input("N?mero *", placeholder="Ex.: 1200", key="cli_numero")
+            complemento_cli = e3.text_input("Complemento", placeholder="Ex.: Apto 82, Bloco B / Sala 4", key="cli_complemento")
+
+            e4, e5, e6, e7 = st.columns([1.8, 1.8, 0.8, 1.2])
+            bairro_cli = e4.text_input("Bairro *", value="Rudge Ramos", key="cli_bairro")
+            cidade_cli = e5.text_input("Cidade *", value="S?o Bernardo do Campo", key="cli_cidade")
+            uf_cli = e6.text_input("UF", value="SP", max_chars=2, key="cli_uf")
+            cep_cli = e7.text_input("CEP", placeholder="09600-000", key="cli_cep")
             usuario = st.text_input("Usuário", placeholder="Seu usuário")
             senha = st.text_input("Senha", type="password")
             entrar = st.form_submit_button("Entrar", type="primary", use_container_width=True)
@@ -145,6 +165,9 @@ def carregar_clientes() -> pd.DataFrame:
     if CSV_CLIENTES.exists():
         return pd.read_csv(CSV_CLIENTES, encoding="utf-8-sig")
     df = pd.DataFrame(columns=colunas)
+            doc_cli_formatado = normalizar_doc_cliente(st.session_state.get("cli_tipo_doc", "CPF"), st.session_state.get("cli_doc_num", ""))
+            cep_cli_formatado = formatar_cep(st.session_state.get("cli_cep", ""))
+
     df.to_csv(CSV_CLIENTES, index=False, encoding="utf-8-sig")
     return df
 
@@ -285,6 +308,42 @@ def importar_pecas_csv(arquivo) -> list[dict]:
         if comp > 0 and larg > 0:
             pecas.append({"nome": nome, "comprimento_mm": comp, "largura_mm": larg, "qtd": qtd})
     return pecas
+
+
+def normalizar_doc_cliente(tipo_doc: str, valor: str) -> str:
+    digitos = re.sub(r"\D", "", str(valor or ""))
+    if tipo_doc == "CPF" and len(digitos) == 11:
+        return f"{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}"
+    if tipo_doc == "CNPJ" and len(digitos) == 14:
+        return f"{digitos[:2]}.{digitos[2:5]}.{digitos[5:8]}/{digitos[8:12]}-{digitos[12:]}"
+    return str(valor or "").strip()
+
+
+def formatar_cep(valor: str) -> str:
+    digitos = re.sub(r"\D", "", str(valor or ""))
+    if len(digitos) == 8:
+        return f"{digitos[:5]}-{digitos[5:]}"
+    return str(valor or "").strip()
+
+
+def montar_endereco_completo(row_ou_dict) -> str:
+    get = row_ou_dict.get if hasattr(row_ou_dict, "get") else lambda k, d="": ""
+    rua = str(get("logradouro", "") or "").strip()
+    num = str(get("numero", "") or "").strip()
+    comp = str(get("complemento", "") or "").strip()
+    bairro = str(get("bairro", "") or "").strip()
+    cidade = str(get("cidade", "") or "").strip()
+    uf = str(get("uf", "") or "").strip().upper()
+    cep = formatar_cep(get("cep", ""))
+
+    linha1 = ", ".join([p for p in [rua, num] if p])
+    if comp:
+        linha1 = f"{linha1} - {comp}" if linha1 else comp
+    cidade_uf = "/".join([p for p in [cidade, uf] if p])
+    linha2 = ", ".join([p for p in [bairro, cidade_uf] if p])
+    if cep:
+        linha2 = f"{linha2} - CEP {cep}" if linha2 else f"CEP {cep}"
+    return " | ".join([p for p in [linha1, linha2] if p])
 
 
 def mapear_ambientes_interesse(interesse: str) -> list[str]:
@@ -937,6 +996,11 @@ with aba_lucro:
         if ci_btn.button("?? Puxar para or?amento", use_container_width=True, key="btn_puxar_cli_aba5"):
             row_cli = df_clientes_disp.iloc[opcoes_cli[chave_cli]]
             st.session_state["orc_cliente_nome"] = str(row_cli.get("nome", "Or?amento Cliente"))
+
+            doc_val = row_cli.get("cpf_cnpj", "")
+            st.session_state["orc_cliente_doc"] = "" if pd.isna(doc_val) else str(doc_val)
+            st.session_state["orc_cliente_endereco"] = montar_endereco_completo(row_cli)
+
             email_val = row_cli.get("email", "")
             st.session_state["orc_cliente_email"] = "" if pd.isna(email_val) else str(email_val)
             zona_val = str(row_cli.get("zona_frete", ""))
