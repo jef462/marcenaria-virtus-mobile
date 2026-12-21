@@ -12,8 +12,6 @@ except ImportError:
     HAS_PLOTLY = False
 
 APP_NOME = "Marcenaria Virtus Mobile"
-LOGIN_USUARIO = "@virtusmobi"
-LOGIN_SENHA = "Milks2018"
 
 st.set_page_config(
     page_title=f"{APP_NOME} — Gestão, Plano de Corte & Orçamento",
@@ -38,21 +36,38 @@ ZONAS_FRETE = {
 }
 
 
+def obter_credenciais():
+    try:
+        usuario = st.secrets["MVM_USUARIO"]
+        senha = st.secrets["MVM_SENHA"]
+        return str(usuario), str(senha)
+    except Exception:
+        return None, None
+
+
 def tela_login() -> bool:
     if st.session_state.get("autenticado_mvm", False):
         return True
+
+    login_usuario, login_senha = obter_credenciais()
 
     _, col_centro, _ = st.columns([1, 1.3, 1])
     with col_centro:
         st.title(f"🔒 {APP_NOME}")
         st.caption("Acesso restrito — faça login para abrir o sistema.")
+
+        if not login_usuario or not login_senha:
+            st.error("Credenciais não configuradas. Adicione MVM_USUARIO e MVM_SENHA em Settings → Secrets no Streamlit Cloud (ou em .streamlit/secrets.toml local).")
+            return False
+
         with st.form("form_login_mvm"):
-            usuario = st.text_input("Usuário", placeholder="@virtusmobi")
+            usuario = st.text_input("Usuário", placeholder="Seu usuário")
             senha = st.text_input("Senha", type="password")
             entrar = st.form_submit_button("Entrar", type="primary", use_container_width=True)
             if entrar:
-                if usuario.strip() == LOGIN_USUARIO and senha == LOGIN_SENHA:
+                if usuario.strip() == login_usuario and senha == login_senha:
                     st.session_state["autenticado_mvm"] = True
+                    st.session_state["usuario_logado"] = login_usuario
                     st.rerun()
                 else:
                     st.error("Usuário ou senha inválidos.")
@@ -275,7 +290,7 @@ def montar_dashboard_html(receitas: float, despesas: float, lucro: float, margem
 
 
 with st.sidebar:
-    st.markdown(f"**Usuário:** `{LOGIN_USUARIO}`")
+    st.markdown(f"**Usuário:** `{st.session_state.get('usuario_logado', '')}`")
     st.caption(f"Pasta local: `{VENDAS_DIR}`")
     if st.button("🔒 Sair / Bloquear", use_container_width=True):
         st.session_state["autenticado_mvm"] = False
