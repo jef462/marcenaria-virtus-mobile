@@ -165,8 +165,6 @@ def carregar_clientes() -> pd.DataFrame:
     if CSV_CLIENTES.exists():
         return pd.read_csv(CSV_CLIENTES, encoding="utf-8-sig")
     df = pd.DataFrame(columns=colunas)
-            doc_cli_formatado = normalizar_doc_cliente(st.session_state.get("cli_tipo_doc", "CPF"), st.session_state.get("cli_doc_num", ""))
-            cep_cli_formatado = formatar_cep(st.session_state.get("cli_cep", ""))
 
     df.to_csv(CSV_CLIENTES, index=False, encoding="utf-8-sig")
     return df
