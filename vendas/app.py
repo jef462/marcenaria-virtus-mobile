@@ -1,5 +1,8 @@
-﻿from datetime import datetime
+﻿import base64
+from datetime import datetime
+import html
 from pathlib import Path
+from urllib.parse import quote
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -12,6 +15,22 @@ except ImportError:
     HAS_PLOTLY = False
 
 APP_NOME = "Marcenaria Virtus Mobile"
+MARCA_EXIBICAO = "Virtus Mobili"
+TELEFONE_PADRAO = "(11) 95638-8015"
+SITE_PADRAO = "virtusmobili.com.br"
+INSTAGRAM_PADRAO = "@virtusmobili"
+CNPJ_PADRAO = "34.330.505/0001-36"
+ENDERECO_PADRAO = "Rua Carlos da Silva, 215 — Rudge Ramos, São Bernardo do Campo/SP (CEP 09632-090)"
+
+AMBIENTES_OPCOES = [
+    "Cozinha",
+    "Quarto",
+    "Banheiro",
+    "Home",
+    "Cama",
+    "Cômoda",
+    "Escritório",
+]
 
 st.set_page_config(
     page_title=f"{APP_NOME} — Gestão, Plano de Corte & Orçamento",
@@ -20,7 +39,9 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent if BASE_DIR.name == "vendas" else BASE_DIR
 VENDAS_DIR = BASE_DIR if BASE_DIR.name == "vendas" else BASE_DIR / "vendas"
+LOGO_DIR = ROOT_DIR / "logo"
 VENDAS_DIR.mkdir(exist_ok=True)
 
 CSV_CLIENTES = VENDAS_DIR / "clientes_marcenaria_virtus_mobile.csv"
@@ -37,6 +58,30 @@ ZONAS_FRETE = {
 }
 
 
+def localizar_logo() -> Path | None:
+    extensoes = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    pastas = [LOGO_DIR, VENDAS_DIR / "logo", ROOT_DIR]
+    for pasta in pastas:
+        if not pasta.exists():
+            continue
+        arquivos = sorted(
+            [p for p in pasta.iterdir() if p.is_file() and p.suffix.lower() in extensoes],
+            key=lambda p: (0 if "logo" in p.stem.lower() else 1, p.name.lower()),
+        )
+        if arquivos:
+            return arquivos[0]
+    return None
+
+
+def logo_para_data_uri(caminho_logo: Path | None) -> str:
+    if not caminho_logo or not caminho_logo.exists():
+        return ""
+    ext = caminho_logo.suffix.lower().lstrip(".")
+    mime = "jpeg" if ext == "jpg" else ("svg+xml" if ext == "svg" else ext)
+    b64 = base64.b64encode(caminho_logo.read_bytes()).decode("ascii")
+    return f"data:image/{mime};base64,{b64}"
+
+
 def obter_credenciais():
     try:
         usuario = st.secrets["MVM_USUARIO"]
@@ -44,6 +89,13 @@ def obter_credenciais():
         return str(usuario), str(senha)
     except Exception:
         return None, None
+
+
+def obter_secret_opcional(chave: str, padrao: str = "") -> str:
+    try:
+        return str(st.secrets[chave])
+    except Exception:
+        return padrao
 
 
 def tela_login() -> bool:
@@ -54,7 +106,10 @@ def tela_login() -> bool:
 
     _, col_centro, _ = st.columns([1, 1.3, 1])
     with col_centro:
-        st.title(f"🔒 {APP_NOME}")
+        logo_path = localizar_logo()
+        if logo_path:
+            st.image(str(logo_path), width=180)
+        st.title(f"🪵 {APP_NOME}")
         st.caption("Acesso restrito — faça login para abrir o sistema.")
 
         if not login_usuario or not login_senha:
@@ -237,12 +292,117 @@ def salvar_orcamento_csv(registro: dict) -> pd.DataFrame:
     return df
 
 
+def montar_proposta_cliente_texto(dados: dict) -> str:
+    ambientes_txt = ", ".join(dados["ambientes"]) if dados["ambientes"] else "Projeto sob medida"
+    nf_linha = (
+        "Fiscal: Com emissão de Nota Fiscal (NFS-e) inclusa na proposta."
+        if dados["com_nf"]
+        else "Fiscal: Orçamento sem emissão de Nota Fiscal (se precisar de NF, consultar ajuste)."
+    )
+    cnpj_linha = f"CNPJ: {dados['cnpj'].strip()}" if dados["cnpj"].strip() else ""
+    local_linha = f"Unidade: {dados['endereco'].strip()}" if dados["endereco"].strip() else ""
+    cabecalho_extra = " | ".join([x for x in (local_linha, cnpj_linha) if x])
+    linhas = [
+        f"*{MARCA_EXIBICAO} — PROPOSTA DE ORÇAMENTO*",
+    ]
+    if cabecalho_extra:
+        linhas.append(cabecalho_extra)
+    linhas.extend([
+        f"Instagram: {INSTAGRAM_PADRAO} | Site: {SITE_PADRAO}",
+        f"Contato/WhatsApp: {dados['telefone'].strip() or TELEFONE_PADRAO}",
+        "",
+        f"Cliente: *{dados['cliente'].strip() or 'Cliente'}*",
+        f"Data: {dados['data']}",
+        f"Ambientes / Interesses: *{ambientes_txt}*",
+        f"Entrega / Logística: {dados['zona_frete']}",
+        nf_linha,
+        f"Prazo estimado de execução/montagem: {dados['prazo_dias']}",
+        f"Validade da proposta: {dados['validade_dias']} dias",
+        "",
+        f"*Valor Total Estimado: R$ {dados['preco_venda']:,.2f}*",
+        f"Condições de pagamento: {dados['pagamento'].strip() or 'A combinar'}",
+    ])
+    if dados["observacoes_cliente"].strip():
+        linhas.extend(["", f"Observações: {dados['observacoes_cliente'].strip()}"])
+    linhas.extend(["", "Aguardamos seu retorno para agendar medição fina e fechamento."])
+    return "\n".join(linhas)
+
+
+def montar_proposta_cliente_html(dados: dict) -> str:
+    ambientes_txt = html.escape(", ".join(dados["ambientes"]) if dados["ambientes"] else "Projeto sob medida")
+    cliente_esc = html.escape(dados["cliente"].strip() or "Cliente")
+    zona_esc = html.escape(dados["zona_frete"])
+    cnpj_esc = html.escape(dados["cnpj"].strip() or CNPJ_PADRAO)
+    end_esc = html.escape(dados["endereco"].strip() or ENDERECO_PADRAO)
+    tel_esc = html.escape(dados["telefone"].strip() or TELEFONE_PADRAO)
+    prazo_esc = html.escape(dados["prazo_dias"])
+    pag_esc = html.escape(dados["pagamento"].strip() or "A combinar")
+    obs_esc = html.escape(dados["observacoes_cliente"].strip())
+    nf_badge = "Com Nota Fiscal (NFS-e)" if dados["com_nf"] else "Sem Nota Fiscal"
+    obs_bloco = f"<p><strong>Observações:</strong> {obs_esc}</p>" if obs_esc else ""
+    logo_uri = dados.get("logo_data_uri", "")
+    logo_html = (
+        f'<img src="{logo_uri}" alt="{html.escape(MARCA_EXIBICAO)}" style="max-height:64px;max-width:160px;object-fit:contain;margin-bottom:8px;display:block;">'
+        if logo_uri
+        else ""
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Proposta {html.escape(MARCA_EXIBICAO)} — {cliente_esc}</title>
+<style>
+  body {{ font-family: Arial, sans-serif; margin: 32px; color: #111827; max-width: 780px; }}
+  .topo {{ display: flex; justify-content: space-between; border-bottom: 2px solid #1F2937; padding-bottom: 14px; margin-bottom: 22px; gap: 16px; }}
+  .marca {{ font-size: 22px; font-weight: 800; }}
+  .meta {{ font-size: 12px; color: #4B5563; line-height: 1.5; }}
+  .badge {{ display: inline-block; background: #F3F4F6; border: 1px solid #D1D5DB; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 16px 0; }}
+  td {{ padding: 9px 12px; border-bottom: 1px solid #E5E7EB; font-size: 14px; }}
+  .total {{ background: #111827; color: #FFFFFF; padding: 16px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }}
+  .total .val {{ font-size: 24px; font-weight: 800; }}
+  .rodape {{ margin-top: 28px; font-size: 12px; color: #6B7280; }}
+  @media print {{ .no-print {{ display: none; }} body {{ margin: 12px; }} }}
+</style>
+</head>
+<body>
+  <div class="topo">
+    <div>
+      {logo_html}
+      <div class="marca">{html.escape(MARCA_EXIBICAO)}</div>
+      <div class="meta">{end_esc}<br>CNPJ: {cnpj_esc}<br>Instagram: {INSTAGRAM_PADRAO} • Site: {SITE_PADRAO} • WhatsApp: {tel_esc}</div>
+    </div>
+    <div style="text-align:right;">
+      <div class="badge">{html.escape(nf_badge)}</div>
+      <div class="meta" style="margin-top:8px;">Emitido em {html.escape(dados["data"])}<br>Validade: {int(dados["validade_dias"])} dias</div>
+    </div>
+  </div>
+  <p><strong>Cliente:</strong> {cliente_esc}</p>
+  <table>
+    <tr><td><strong>Ambientes / Interesses</strong></td><td>{ambientes_txt}</td></tr>
+    <tr><td><strong>Entrega / Logística</strong></td><td>{zona_esc}</td></tr>
+    <tr><td><strong>Prazo estimado</strong></td><td>{prazo_esc}</td></tr>
+    <tr><td><strong>Condições de pagamento</strong></td><td>{pag_esc}</td></tr>
+  </table>
+  {obs_bloco}
+  <div class="total">
+    <span>Valor Total Estimado</span>
+    <span class="val">R$ {dados["preco_venda"]:,.2f}</span>
+  </div>
+  <div class="rodape">Proposta comercial sujeita a conferência final de medidas in loco. Para imprimir ou salvar em PDF, use Ctrl+P.</div>
+</body>
+</html>"""
+
+
 def formatar_orcamento_txt(registro: dict, itens: list[dict]) -> str:
     linhas = [
-        f"=== {APP_NOME} — ORÇAMENTO ===",
+        f"=== {APP_NOME} — ORÇAMENTO INTERNO ===",
         f"Data: {registro['data']}",
         f"Cliente/Projeto: {registro['cliente']}",
+        f"Ambientes: {registro.get('ambientes', '')}",
         f"Zona / Logística: {registro['zona_frete']}",
+        f"Nota Fiscal (NFS-e): {'Sim' if registro.get('com_nf', True) else 'Não'}",
         "",
         "--- ITENS (MATERIAIS & FERRAGENS) ---",
     ]
@@ -366,7 +526,9 @@ def montar_dashboard_html(receitas: float, despesas: float, lucro: float, margem
 </html>"""
 
 
-# Pré-carrega custos fixos para mostrar o custo/dia na sidebar e usar no orçamento
+logo_path = localizar_logo()
+logo_data_uri = logo_para_data_uri(logo_path)
+
 df_cf_init = carregar_custos_fixos()
 if "dias_uteis_mes" not in st.session_state:
     st.session_state["dias_uteis_mes"] = 22
@@ -378,6 +540,8 @@ st.session_state["custo_fixo_mensal"] = total_cf_init
 st.session_state["custo_dia_oficina"] = custo_dia_init
 
 with st.sidebar:
+    if logo_path:
+        st.image(str(logo_path), use_container_width=True)
     st.markdown(f"**Usuário:** `{st.session_state.get('usuario_logado', '')}`")
     st.metric("Dia de Marcenaria", f"R$ {custo_dia_init:,.2f}")
     st.caption(f"Base mensal: R$ {total_cf_init:,.2f} / {st.session_state['dias_uteis_mes']} dias")
@@ -385,15 +549,20 @@ with st.sidebar:
         st.session_state["autenticado_mvm"] = False
         st.rerun()
 
-st.title(f"🪵 {APP_NOME} — Gestão, Plano de Corte & Orçamento")
-st.caption("Base Rudge Ramos (SBC) • Catálogo Leo Madeiras • Custo/Dia da Marcenaria + Importação Promob")
+col_logo_top, col_title_top = st.columns([1.2, 8.8], vertical_alignment="center")
+with col_logo_top:
+    if logo_path:
+        st.image(str(logo_path), use_container_width=True)
+with col_title_top:
+    st.title(f"🪵 {APP_NOME} — Gestão, Plano de Corte & Orçamento")
+    st.caption(f"{MARCA_EXIBICAO} • {ENDERECO_PADRAO} • CNPJ {CNPJ_PADRAO}")
 
 aba_cad, aba_corte, aba_mat, aba_gastos, aba_lucro, aba_mes = st.tabs([
     "1. Clientes (CSV)",
     "2. Plano de Corte",
     "3. Materiais & Ferragens (Leo)",
     "4. Gastos da Marcenaria (Dia/Mês)",
-    "5. Orçamento Final",
+    "5. Orçamento & Proposta Cliente",
     "6. Fechamento Mensal & Dashboard",
 ])
 
@@ -659,8 +828,17 @@ with aba_gastos:
     )
 
 with aba_lucro:
-    st.subheader("Orçamento Final — Material + Dias de Marcenaria + Montagem, Imposto & Vendedor")
-    cliente_orc = st.text_input("Nome do Cliente / Projeto", value="Orçamento Cliente")
+    st.subheader("Parte 1 — Cálculo Interno (Não mostrar ao cliente)")
+    c_cli, c_email_cli = st.columns([2, 1.5])
+    cliente_orc = c_cli.text_input("Nome do Cliente / Projeto", value="Orçamento Cliente")
+    email_cli = c_email_cli.text_input("E-mail do Cliente (opcional)", value="")
+
+    ambientes_sel = st.multiselect(
+        "Ambientes / Interesses do Projeto",
+        AMBIENTES_OPCOES,
+        default=["Cozinha"],
+    )
+
     zona_sel = st.selectbox("Zona de Frete / Logística (saindo de Rudge Ramos)", list(ZONAS_FRETE.keys()))
     info_zona = ZONAS_FRETE[zona_sel]
 
@@ -676,11 +854,20 @@ with aba_lucro:
 
     custo_oficina_projeto = dias_projeto * custo_dia_atual
 
-    ci_imp, cv1, cv2 = st.columns([1.2, 1.8, 1])
-    imposto_pct = ci_imp.number_input("Imposto da nota (%)", min_value=0.0, max_value=35.0, value=float(st.session_state.get("imposto_padrao_pct", 6.0)), step=0.5)
-    incluir_vendedor = cv1.checkbox("Incluir comissão do vendedor nesta venda?", value=True)
+    ci_nf, ci_imp, cv1, cv2 = st.columns([1.2, 1.1, 1.7, 1])
+    com_nf = ci_nf.checkbox("Incluir Nota Fiscal (NFS-e)?", value=True)
+    imposto_pct = ci_imp.number_input(
+        "Imposto da nota (%)",
+        min_value=0.0,
+        max_value=35.0,
+        value=float(st.session_state.get("imposto_padrao_pct", 6.0)) if com_nf else 0.0,
+        step=0.5,
+        disabled=not com_nf,
+    )
+    imposto_aplicado = imposto_pct if com_nf else 0.0
+    incluir_vendedor = cv1.checkbox("Incluir comissão do vendedor?", value=True)
     comissao_pct = cv2.number_input(
-        "Comissão vendedor (%)",
+        "Comissão (%)",
         min_value=0.0,
         max_value=30.0,
         value=8.0,
@@ -692,47 +879,45 @@ with aba_lucro:
     margem = st.slider("Margem Líquida Alvo da Marcenaria (%)", 0, 60, int(info_zona["margem_min"] * 100))
     custo_total = custo_mat_auto + custo_oficina_projeto + mao_obra + frete
 
-    divisor = 1.0 - (margem + comissao_aplicada + imposto_pct) / 100.0
-    if custo_total > 0 and divisor > 0:
-        preco_sugerido = custo_total / divisor
-    else:
-        preco_sugerido = custo_total
+    divisor = 1.0 - (margem + comissao_aplicada + imposto_aplicado) / 100.0
+    preco_sugerido = (custo_total / divisor) if (custo_total > 0 and divisor > 0) else custo_total
 
     preco_final = preco_venda_manual if preco_venda_manual > 0 else preco_sugerido
-    imposto_brl = preco_final * (imposto_pct / 100.0)
+    imposto_brl = preco_final * (imposto_aplicado / 100.0)
     comissao_brl = preco_final * (comissao_aplicada / 100.0)
     lucro_liq = preco_final - custo_total - imposto_brl - comissao_brl
     margem_real = (lucro_liq / preco_final * 100) if preco_final > 0 else 0.0
 
-    st.divider()
     r1, r2, r3, r4 = st.columns(4)
     r1.metric(f"Custo Oficina ({dias_projeto:g}d)", f"R$ {custo_oficina_projeto:,.2f}")
     r2.metric("Custo Total Direto", f"R$ {custo_total:,.2f}")
-    r3.metric(f"Imposto + Comissão", f"R$ {(imposto_brl + comissao_brl):,.2f}")
+    r3.metric("Imposto + Comissão", f"R$ {(imposto_brl + comissao_brl):,.2f}")
     r4.metric("Preço Sugerido", f"R$ {preco_sugerido:,.2f}")
 
     if lucro_liq > 0:
-        cor_bg, cor_borda, cor_txt, tag = "#DCFCE7", "#16A34A", "#14532D", "LUCRO LÍQUIDO REAL (APÓS OFICINA, IMPOSTO E VENDEDOR)"
+        cor_bg, cor_borda, cor_txt, tag = "#DCFCE7", "#16A34A", "#14532D", "LUCRO LÍQUIDO REAL (INTERNO)"
     elif lucro_liq < 0:
-        cor_bg, cor_borda, cor_txt, tag = "#FEE2E2", "#DC2626", "#7F1D1D", "PREJUÍZO / PERDENDO DINHEIRO"
+        cor_bg, cor_borda, cor_txt, tag = "#FEE2E2", "#DC2626", "#7F1D1D", "PREJUÍZO / PERDENDO DINHEIRO (INTERNO)"
     else:
-        cor_bg, cor_borda, cor_txt, tag = "#FEF9C3", "#CA8A04", "#713F12", "EMPATE (ZERO A ZERO)"
+        cor_bg, cor_borda, cor_txt, tag = "#FEF9C3", "#CA8A04", "#713F12", "EMPATE (INTERNO)"
 
     st.markdown(
         f"""
-        <div style="background:{cor_bg};border-left:6px solid {cor_borda};padding:16px 20px;border-radius:8px;color:{cor_txt};">
-            <div style="font-size:13px;font-weight:700;letter-spacing:0.5px;">{tag}</div>
-            <div style="font-size:32px;font-weight:800;margin-top:4px;">R$ {lucro_liq:,.2f}</div>
-            <div style="font-size:14px;margin-top:2px;">Preço Final: R$ {preco_final:,.2f} • Imposto: R$ {imposto_brl:,.2f} • Comissão: R$ {comissao_brl:,.2f} • Margem Real: {margem_real:.1f}%</div>
+        <div style="background:{cor_bg};border-left:6px solid {cor_borda};padding:14px 18px;border-radius:8px;color:{cor_txt};">
+            <div style="font-size:12px;font-weight:700;letter-spacing:0.5px;">{tag}</div>
+            <div style="font-size:30px;font-weight:800;margin-top:4px;">R$ {lucro_liq:,.2f}</div>
+            <div style="font-size:13px;margin-top:2px;">Preço Final: R$ {preco_final:,.2f} • Imposto: R$ {imposto_brl:,.2f} • Comissão: R$ {comissao_brl:,.2f} • Margem Real: {margem_real:.1f}%</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    if st.button("💾 Salvar Orçamento", type="primary"):
+    if st.button("💾 Salvar Orçamento Interno", type="primary"):
         registro_orc = {
             "data": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "cliente": cliente_orc,
+            "ambientes": ", ".join(ambientes_sel),
+            "com_nf": bool(com_nf),
             "zona_frete": zona_sel,
             "custo_materiais_ferragens": round(custo_mat_auto, 2),
             "dias_projeto": round(dias_projeto, 2),
@@ -741,7 +926,7 @@ with aba_lucro:
             "mao_de_obra": round(mao_obra, 2),
             "frete": round(frete, 2),
             "custo_total": round(custo_total, 2),
-            "imposto_pct": round(imposto_pct, 2),
+            "imposto_pct": round(imposto_aplicado, 2),
             "imposto_brl": round(imposto_brl, 2),
             "comissao_vendedor_pct": round(comissao_aplicada, 2),
             "comissao_vendedor_brl": round(comissao_brl, 2),
@@ -752,7 +937,7 @@ with aba_lucro:
         df_orc = salvar_orcamento_csv(registro_orc)
         st.session_state["ultimo_orcamento_reg"] = registro_orc
         st.session_state["ultimo_orcamento_itens"] = list(st.session_state.get("itens_orcamento", []))
-        st.success(f"Orçamento salvo em `{CSV_ORCAMENTOS.name}`! Baixe abaixo para guardar no PC.")
+        st.success(f"Orçamento salvo em `{CSV_ORCAMENTOS.name}`!")
         st.dataframe(df_orc.tail(5), use_container_width=True, hide_index=True)
 
     if "ultimo_orcamento_reg" in st.session_state:
@@ -764,19 +949,83 @@ with aba_lucro:
 
         o1, o2 = st.columns(2)
         o1.download_button(
-            "⬇️ Baixar Orçamento (.csv) p/ Fechamento",
+            "⬇️ Baixar Orçamento Interno (.csv)",
             data=df_unico.to_csv(index=False, encoding="utf-8-sig"),
             file_name=f"orcamento_{slug}_{ts}.csv",
             mime="text/csv",
             use_container_width=True,
         )
         o2.download_button(
-            "📄 Baixar Orçamento Bloco de Notas (.txt)",
+            "📄 Baixar Orçamento Interno (.txt)",
             data=formatar_orcamento_txt(reg_salvo, itens_salvos),
             file_name=f"orcamento_{slug}_{ts}.txt",
             mime="text/plain",
             use_container_width=True,
         )
+
+    st.divider()
+    col_logo_prop, col_prop_hdr = st.columns([1, 7], vertical_alignment="center")
+    with col_logo_prop:
+        if logo_path:
+            st.image(str(logo_path), use_container_width=True)
+    with col_prop_hdr:
+        st.subheader(f"Parte 2 — Gerar Orçamento para Cliente ({MARCA_EXIBICAO})")
+        st.caption("Sem custos internos, sem dias de marcenaria, sem comissão e sem margem.")
+
+    pe1, pe2, pe3 = st.columns(3)
+    cnpj_empresa = pe1.text_input("CNPJ", value=obter_secret_opcional("MVM_CNPJ", CNPJ_PADRAO))
+    end_empresa = pe2.text_input("Endereço / Unidade", value=obter_secret_opcional("MVM_ENDERECO", ENDERECO_PADRAO))
+    tel_empresa = pe3.text_input("Telefone / WhatsApp", value=obter_secret_opcional("MVM_TELEFONE", TELEFONE_PADRAO))
+
+    pp1, pp2, pp3 = st.columns(3)
+    prazo_dias = pp1.text_input("Prazo estimado", value=f"{max(1, int(round(dias_projeto)))} a {max(2, int(round(dias_projeto)) + 5)} dias úteis")
+    validade_dias = pp2.number_input("Validade (dias)", min_value=1, max_value=90, value=15, step=1)
+    pagamento_cond = pp3.text_input("Condições de pagamento", value="Entrada + parcelas a combinar")
+    obs_cliente = st.text_area("Observações para o cliente (acabamentos, puxadores, etc.)", value="")
+
+    dados_proposta = {
+        "data": datetime.now().strftime("%d/%m/%Y"),
+        "cliente": cliente_orc,
+        "ambientes": ambientes_sel,
+        "com_nf": com_nf,
+        "zona_frete": zona_sel,
+        "cnpj": cnpj_empresa,
+        "endereco": end_empresa,
+        "telefone": tel_empresa,
+        "prazo_dias": prazo_dias,
+        "validade_dias": int(validade_dias),
+        "pagamento": pagamento_cond,
+        "observacoes_cliente": obs_cliente,
+        "preco_venda": preco_final,
+        "logo_data_uri": logo_data_uri,
+    }
+
+    texto_proposta = montar_proposta_cliente_texto(dados_proposta)
+    html_proposta = montar_proposta_cliente_html(dados_proposta)
+
+    st.text_area("Texto pronto para WhatsApp / E-mail (copie ou baixe)", value=texto_proposta, height=230)
+
+    slug_p = "".join(ch if ch.isalnum() else "_" for ch in str(cliente_orc)).strip("_").lower() or "cliente"
+    ts_p = datetime.now().strftime("%Y%m%d_%H%M")
+    pa1, pa2, pa3 = st.columns(3)
+    pa1.download_button(
+        "📄 Baixar Proposta Cliente (.txt)",
+        data=texto_proposta,
+        file_name=f"proposta_{slug_p}_{ts_p}.txt",
+        mime="text/plain",
+        use_container_width=True,
+    )
+    pa2.download_button(
+        "🖨️ Baixar Proposta p/ Imprimir / PDF (.html)",
+        data=html_proposta,
+        file_name=f"proposta_{slug_p}_{ts_p}.html",
+        mime="text/html",
+        use_container_width=True,
+    )
+    assunto_mail = quote(f"Orçamento {MARCA_EXIBICAO} — {cliente_orc}")
+    corpo_mail = quote(texto_proposta)
+    mailto_url = f"mailto:{quote(email_cli.strip())}?subject={assunto_mail}&body={corpo_mail}"
+    pa3.link_button("✉️ Abrir no E-mail", url=mailto_url, use_container_width=True)
 
 with aba_mes:
     st.subheader(f"Fechamento Mensal & Dashboard → `{CSV_FECHAMENTO.name}`")
